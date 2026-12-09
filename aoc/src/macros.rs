@@ -1,39 +1,79 @@
 #[macro_export]
 macro_rules! impl_solver {
-  ($id:ident, $day:literal) => {
-    pub const $id: $crate::AdventSolver =
-      $crate::AdventSolver::new::<()>($day, None, None, None, None);
+  (
+    $id:ident,
+    $day:literal
+    $(, $p:path $(, $a:path $(, $b:path)?)?)?
+    $(,)?
+  ) => {
+    $crate::impl_solver!(@register
+      $id, $day, None
+      $(, $p $(, $a $(, $b)?)?)?
+    );
   };
-  ($id:ident, $day:literal, $p:ident) => {
+
+  // No parser or solvers.
+  (@register $id:ident, $day:literal, $name:expr) => {
     pub const $id: $crate::AdventSolver =
-      $crate::AdventSolver::new($day, None, Some($p), None, None);
+      $crate::AdventSolver::new(
+        $day,
+        $name,
+        |_| $crate::RunReport::default(),
+        |_, _, _| {},
+      );
   };
-  ($id:ident, $day:literal, $p:ident, $a:ident) => {
+
+  // Parser and optional solvers.
+  (
+    @register $id:ident, $day:literal, $name:expr,
+    $p:path $(, $a:path $(, $b:path)?)?
+  ) => {
     pub const $id: $crate::AdventSolver =
-      $crate::AdventSolver::new($day, None, Some($p), Some($a), None);
+      $crate::AdventSolver::new(
+        $day,
+        $name,
+        |input| {
+          $crate::specialize::run(
+            input,
+            $p,
+            $crate::impl_solver!(@part $($a)?),
+            $crate::impl_solver!(@part $($($b)?)?),
+          )
+        },
+        |input, criterion, group_name| {
+          $crate::specialize::bench(
+            input,
+            criterion,
+            group_name,
+            $p,
+            $crate::impl_solver!(@part $($a)?),
+            $crate::impl_solver!(@part $($($b)?)?),
+          )
+        },
+      );
   };
-  ($id:ident, $day:literal, $p:ident, $a:ident, $b:ident) => {
-    pub const $id: $crate::AdventSolver =
-      $crate::AdventSolver::new($day, None, Some($p), Some($a), Some($b));
+
+  (@part $solver:path) => {
+    Some($solver)
+  };
+
+  (@part) => {
+    None::<fn(&_) -> $crate::Solution>
   };
 }
 
 #[macro_export]
 macro_rules! impl_solver_named {
-  ($id:ident, $day:literal, $name: literal) => {
-    pub const $id: $crate::AdventSolver =
-      $crate::AdventSolver::new::<()>($day, Some($name), None, None, None);
-  };
-  ($id:ident, $day:literal, $name: literal, $p:ident) => {
-    pub const $id: $crate::AdventSolver =
-      $crate::AdventSolver::new($day, Some($name), Some($p), None, None);
-  };
-  ($id:ident, $day:literal, $name: literal, $p:ident, $a:ident) => {
-    pub const $id: $crate::AdventSolver =
-      $crate::AdventSolver::new($day, Some($name), Some($p), Some($a), None);
-  };
-  ($id:ident, $day:literal, $name: literal, $p:ident, $a:ident, $b:ident) => {
-    pub const $id: $crate::AdventSolver =
-      $crate::AdventSolver::new($day, Some($name), Some($p), Some($a), Some($b));
+  (
+    $id:ident,
+    $day:literal,
+    $name:literal
+    $(, $p:path $(, $a:path $(, $b:path)?)?)?
+    $(,)?
+  ) => {
+    $crate::impl_solver!(@register
+      $id, $day, Some($name)
+      $(, $p $(, $a $(, $b)?)?)?
+    );
   };
 }

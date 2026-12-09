@@ -1,10 +1,14 @@
 mod error;
 pub mod macros;
+mod report;
 mod solver;
-pub(crate) mod specialize;
+pub mod specialize;
 mod year;
 
 use clap::Parser;
+use criterion::Criterion;
+
+pub use report::{RunReport, Timed};
 
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub enum Solution {
@@ -31,18 +35,19 @@ struct AocArgs {
 
   #[arg(short, long)]
   bench: bool,
-
-  #[arg(short, long)]
-  samples: Option<u32>,
+  //#[arg(short, long)]
+  //samples: Option<u32>,
 }
 
 pub fn aoc_main(solver: &AdventYearSolver) -> Result<(), AdventRuntimeError> {
   let args = AocArgs::parse();
   let day = args.day.unwrap_or(1);
   if args.bench {
-    let mut benches = brunch::Benches::default();
-    solver.bench(day, args.samples, &mut benches)?;
-    benches.finish();
+    let mut criterion = Criterion::default().without_plots();
+
+    solver.bench(day, &mut criterion)?;
+    criterion.final_summary();
+
     Ok(())
   } else {
     solver.run(day)

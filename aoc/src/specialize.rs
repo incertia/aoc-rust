@@ -1,84 +1,86 @@
-use crate::Solution;
-use brunch::{Bench, Benches};
-use core::ptr::NonNull;
-use std::time::{Duration, Instant};
+use crate::{RunReport, Solution, Timed};
 
-pub fn run<T>(input: NonNull<()>, r: fn(&()) -> Solution) -> (Solution, Duration) {
-  let input_t: NonNull<T> = unsafe { core::mem::transmute(input) };
-  let my_ref: &T = unsafe { input_t.as_ref() };
-  let my_runner: fn(&T) -> Solution = unsafe { core::mem::transmute(r) };
+use criterion::{BenchmarkGroup, Criterion, measurement::Measurement};
 
-  let start = Instant::now();
-  let solution = core::hint::black_box(my_runner(my_ref));
-  let time = start.elapsed();
-  (solution, time)
+use core::hint::black_box;
+
+// generic run function
+pub fn run<'a, I, P, A, B>(
+  input: &'a [u8],
+  parse: P,
+  solve_a: Option<A>,
+  solve_b: Option<B>,
+) -> RunReport
+where
+  P: FnOnce(&'a [u8]) -> I,
+  A: FnOnce(&I) -> Solution,
+  B: FnOnce(&I) -> Solution,
+{
+  let Timed {
+    val: input,
+    duration: parse,
+  } = Timed::new(|| parse(input));
+  let solve_a = solve_a.map(|f| Timed::new(|| f(&input)));
+  let solve_b = solve_b.map(|f| Timed::new(|| f(&input)));
+  RunReport {
+    parse,
+    solve_a,
+    solve_b,
+  }
 }
 
-// SAFETY: the caller must guarantee that the functions parser, solve_a, and
-// solve_b were cast/transmuted from fuctions of the correct type. namely,
-// fn(&[u8]) -> T and fn(&T) -> Solution
-pub unsafe fn run_day<T>(
-  input: &[u8],
-  prefix: &str,
-  parser: fn(&[u8]) -> (),
-  solve_a: Option<fn(&()) -> Solution>,
-  solve_b: Option<fn(&()) -> Solution>,
-) {
-  let my_parse: fn(&[u8]) -> T = unsafe { core::mem::transmute(parser) };
-  let start = Instant::now();
-  let my_input = core::hint::black_box(my_parse(input));
-  let time = start.elapsed();
-  println!("{}: parse: {}us", prefix, time.as_micros());
+// generic fn that creates the benchmarks we are looking for
+pub fn bench<'a, I, P, A, B>(
+  input: &'a [u8],
+  criterion: &mut Criterion,
+  group_name: &str,
+  parse: P,
+  solve_a: Option<A>,
+  solve_b: Option<B>,
+) where
+  P: Fn(&'a [u8]) -> I,
+  A: Fn(&I) -> Solution,
+  B: Fn(&I) -> Solution,
+{
+  let mut group = criterion.benchmark_group(group_name);
+  group.bench_function("parse", |b| {
+    b.iter_with_large_drop(|| parse(black_box(input)));
+  });
 
-  let ptr_input = NonNull::from_ref(&my_input);
-  let input = unsafe { core::mem::transmute(ptr_input) };
+  if let Some(solve) = solve_a {
+    bench_part(&mut group, input, &parse, solve, "solve_a", "parse_solve_a");
+  }
 
-  let a = solve_a.map(|f| run::<T>(input, f));
-  let b = solve_b.map(|f| run::<T>(input, f));
-  let print = |s: (Solution, Duration), part: &str| {
-    println!("{}: {} ({}us): {}", prefix, part, s.1.as_micros(), s.0);
-  };
+  if let Some(solve) = solve_b {
+    bench_part(&mut group, input, &parse, solve, "solve_b", "parse_solve_b");
+  }
 
-  a.into_iter().for_each(|s| print(s, "a"));
-  b.into_iter().for_each(|s| print(s, "b"));
+  group.finish();
 }
 
-pub unsafe fn bench_day<T>(
-  input: &[u8],
-  prefix: &str,
-  parser: fn(&[u8]) -> (),
-  solve_a: Option<fn(&()) -> Solution>,
-  solve_b: Option<fn(&()) -> Solution>,
-  samples: Option<u32>,
-  benches: &mut Benches,
-) {
-  let my_parse: fn(&[u8]) -> T = unsafe { core::mem::transmute(parser) };
-  let my_input = my_parse(input);
-  let ptr_input = NonNull::from_ref(&my_input);
-  let erased_input = unsafe { core::mem::transmute(ptr_input) };
-  let samples = samples.unwrap_or(5000);
+// helper function to bench both solve and parse+solve
+fn bench_part<'a, I, P, A, B>(
+  group: &mut BenchmarkGroup<'_, B>,
+  input: &'a [u8],
+  parse: P,
+  solve: A,
+  solve_name: &str,
+  combined_name: &str,
+) where
+  P: Fn(&'a [u8]) -> I,
+  A: Fn(&I) -> Solution,
+  B: Measurement,
+{
+  group.bench_function(solve_name, |b| {
+    let input = parse(input);
+    b.iter_with_large_drop(|| solve(black_box(&input)));
+  });
 
-  use core::hint::black_box;
-
-  benches.push(
-    Bench::new(format!("{}: parse", prefix))
-      .with_samples(samples)
-      .run(|| black_box(my_parse(input))),
-  );
-
-  if let Some(solve_a) = solve_a {
-    benches.push(
-      Bench::new(format!("{}: solve_a", prefix))
-        .with_samples(samples)
-        .run(|| black_box(run::<T>(erased_input, solve_a))),
-    );
-  }
-
-  if let Some(solve_b) = solve_b {
-    benches.push(
-      Bench::new(format!("{}: solve_b", prefix))
-        .with_samples(samples)
-        .run(|| black_box(run::<T>(erased_input, solve_b))),
-    );
-  }
+  group.bench_function(combined_name, |b| {
+    b.iter_with_large_drop(|| {
+      let input = parse(black_box(input));
+      let solution = solve(&input);
+      (input, solution)
+    });
+  });
 }

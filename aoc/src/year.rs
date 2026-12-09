@@ -1,6 +1,6 @@
 use crate::{AdventRuntimeError, AdventSolver};
 
-use brunch::Benches;
+use criterion::Criterion;
 use reqwest::blocking::Client;
 use std::io::{Read, Write};
 
@@ -67,8 +67,10 @@ impl AdventYearSolver {
     let mut ran = 0;
     for s in self.solvers {
       if s.day() == day {
-        s.run(&input);
+        let report = s.run(&input);
         ran += 1;
+        println!("report for {}", s.name());
+        print!("{report}");
       }
     }
 
@@ -80,19 +82,15 @@ impl AdventYearSolver {
   pub fn bench(
     &self,
     day: i64,
-    samples: Option<u32>,
-    benches: &mut Benches,
+    criterion: &mut Criterion,
   ) -> Result<(), AdventRuntimeError> {
     let input = load_input(self.year, day)?;
 
-    let mut spacer = false;
     for s in self.solvers {
       if s.day() == day {
-        if spacer {
-          benches.push(brunch::Bench::spacer());
-        }
-        s.bench(&input, samples, benches);
-        spacer = true;
+        let group_name = format!("{}/{:02}/{}", self.year, day, s.name());
+
+        s.bench(&input, criterion, &group_name);
       }
     }
 
