@@ -7,7 +7,7 @@ use core::hint::black_box;
 // generic run function
 pub fn run<'a, I, P, A, B>(
   input: &'a [u8],
-  parse: P,
+  parse: Option<P>,
   solve_a: Option<A>,
   solve_b: Option<B>,
 ) -> RunReport
@@ -16,16 +16,20 @@ where
   A: FnOnce(&I) -> Solution,
   B: FnOnce(&I) -> Solution,
 {
-  let Timed {
-    val: input,
-    duration: parse,
-  } = Timed::new(|| parse(input));
-  let solve_a = solve_a.map(|f| Timed::new(|| f(&input)));
-  let solve_b = solve_b.map(|f| Timed::new(|| f(&input)));
-  RunReport {
-    parse,
-    solve_a,
-    solve_b,
+  if let Some(parse) = parse {
+    let Timed {
+      val: input,
+      duration: parse,
+    } = Timed::new(|| parse(input));
+    let solve_a = solve_a.map(|f| Timed::new(|| f(&input)));
+    let solve_b = solve_b.map(|f| Timed::new(|| f(&input)));
+    RunReport {
+      parse: Some(parse),
+      solve_a,
+      solve_b,
+    }
+  } else {
+    RunReport::default()
   }
 }
 
@@ -34,7 +38,7 @@ pub fn bench<'a, I, P, A, B>(
   input: &'a [u8],
   criterion: &mut Criterion,
   group_name: &str,
-  parse: P,
+  parse: Option<P>,
   solve_a: Option<A>,
   solve_b: Option<B>,
 ) where
@@ -43,16 +47,19 @@ pub fn bench<'a, I, P, A, B>(
   B: Fn(&I) -> Solution,
 {
   let mut group = criterion.benchmark_group(group_name);
-  group.bench_function("parse", |b| {
-    b.iter_with_large_drop(|| parse(black_box(input)));
-  });
 
-  if let Some(solve) = solve_a {
-    bench_part(&mut group, input, &parse, solve, "solve_a", "parse_solve_a");
-  }
+  if let Some(parse) = parse {
+    group.bench_function("parse", |b| {
+      b.iter_with_large_drop(|| parse(black_box(input)));
+    });
 
-  if let Some(solve) = solve_b {
-    bench_part(&mut group, input, &parse, solve, "solve_b", "parse_solve_b");
+    if let Some(solve) = solve_a {
+      bench_part(&mut group, input, &parse, solve, "solve_a", "parse_solve_a");
+    }
+
+    if let Some(solve) = solve_b {
+      bench_part(&mut group, input, &parse, solve, "solve_b", "parse_solve_b");
+    }
   }
 
   group.finish();

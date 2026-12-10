@@ -20,7 +20,7 @@ impl<T> Timed<T> {
 
 #[derive(Clone, Debug, Default, Eq, PartialEq, Hash)]
 pub struct RunReport {
-  pub(crate) parse: Duration,
+  pub(crate) parse: Option<Duration>,
   pub(crate) solve_a: Option<Timed<Solution>>,
   pub(crate) solve_b: Option<Timed<Solution>>,
 }

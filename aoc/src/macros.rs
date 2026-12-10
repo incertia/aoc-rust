@@ -1,8 +1,7 @@
 #[macro_export]
 macro_rules! impl_solver {
   (
-    $id:ident,
-    $day:literal
+    $id:ident, $day:literal
     $(, $p:path $(, $a:path $(, $b:path)?)?)?
     $(,)?
   ) => {
@@ -12,21 +11,9 @@ macro_rules! impl_solver {
     );
   };
 
-  // No parser or solvers.
-  (@register $id:ident, $day:literal, $name:expr) => {
-    pub const $id: $crate::AdventSolver =
-      $crate::AdventSolver::new(
-        $day,
-        $name,
-        |_| $crate::RunReport::default(),
-        |_, _, _| {},
-      );
-  };
-
-  // Parser and optional solvers.
   (
-    @register $id:ident, $day:literal, $name:expr,
-    $p:path $(, $a:path $(, $b:path)?)?
+    @register $id:ident, $day:literal, $name:expr
+    $(, $p:path $(, $a:path $(, $b:path)?)?)?
   ) => {
     pub const $id: $crate::AdventSolver =
       $crate::AdventSolver::new(
@@ -35,9 +22,9 @@ macro_rules! impl_solver {
         |input| {
           $crate::specialize::run(
             input,
-            $p,
-            $crate::impl_solver!(@part $($a)?),
-            $crate::impl_solver!(@part $($($b)?)?),
+            $crate::impl_solver!(@parse $($p)?),
+            $crate::impl_solver!(@part $($($a)?)?),
+            $crate::impl_solver!(@part $($($($b)?)?)?),
           )
         },
         |input, criterion, group_name| {
@@ -45,16 +32,24 @@ macro_rules! impl_solver {
             input,
             criterion,
             group_name,
-            $p,
-            $crate::impl_solver!(@part $($a)?),
-            $crate::impl_solver!(@part $($($b)?)?),
+            $crate::impl_solver!(@parse $($p)?),
+            $crate::impl_solver!(@part $($($a)?)?),
+            $crate::impl_solver!(@part $($($($b)?)?)?),
           )
         },
       );
   };
 
-  (@part $solver:path) => {
-    Some($solver)
+  (@parse $p:path) => {
+    Some($p)
+  };
+
+  (@parse) => {
+    None::<fn(&[u8]) -> ()>
+  };
+
+  (@part $s:path) => {
+    Some($s)
   };
 
   (@part) => {
@@ -65,9 +60,7 @@ macro_rules! impl_solver {
 #[macro_export]
 macro_rules! impl_solver_named {
   (
-    $id:ident,
-    $day:literal,
-    $name:literal
+    $id:ident, $day:literal, $name:literal
     $(, $p:path $(, $a:path $(, $b:path)?)?)?
     $(,)?
   ) => {
