@@ -6,4 +6,4 @@ edition = "2024"
 [dependencies]
 clap = { workspace = true, features = ["derive"] }
 criterion = { workspace = true }
-reqwest = { workspace = true, features = ["blocking"] }
+reqwest = { workspace = true, features = ["blocking", "rustls"] }
