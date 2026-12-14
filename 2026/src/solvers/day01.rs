@@ -16,7 +16,8 @@
 //! of digits, with a maximum of 4, since 65535 is less than 99999.
 //!
 //! maneatingape/advent-of-code-rust reports 8us for day 1 on an M2 MAX, we
-//! achieve 1.82us on an M4 MAX
+//! achieve 1.82us on an M4 MAX. They also cheat by constructing the histogram
+//! and sorting it in the parse phase so that the solvers do O(1) work.
 use aoc::{Solution, impl_solver_named};
 
 struct Input {
