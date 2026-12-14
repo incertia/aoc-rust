@@ -87,7 +87,11 @@ struct Point {
 }
 
 impl Point {
-  pub fn walk(&self, dir: Direction, dist: i64) -> impl Iterator<Item = Self> + Clone {
+  pub fn walk(
+    &self,
+    dir: Direction,
+    dist: i64,
+  ) -> impl Iterator<Item = Self> + Clone {
     let Self { x, y } = *self;
     let vec = dir.to_vec();
     (1..=dist).map(move |d| Self {
@@ -263,11 +267,11 @@ fn solve_b_collect(input: &Input) -> Solution {
   unsafe { Solution::Number(state.err().unwrap_unchecked().taxicab()) }
 }
 
-impl_solver_named!(SOLVER_ITER, 1, "day 1 parse iter", parse, solve_a, solve_b);
+impl_solver_named!(SOLVER_ITER, 1, "parse iter", parse, solve_a, solve_b);
 impl_solver_named!(
   SOLVER_COLLECT,
   1,
-  "day 1 parse collect",
+  "parse collect",
   parse_collect,
   solve_a_collect,
   solve_b_collect
