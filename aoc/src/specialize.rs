@@ -53,12 +53,23 @@ pub fn bench<'a, I, P, A, B>(
       b.iter_with_large_drop(|| parse(black_box(input)));
     });
 
-    if let Some(solve) = solve_a {
+    if let Some(solve) = &solve_a {
       bench_part(&mut group, input, &parse, solve, "solve_a", "parse_solve_a");
     }
 
-    if let Some(solve) = solve_b {
+    if let Some(solve) = &solve_b {
       bench_part(&mut group, input, &parse, solve, "solve_b", "parse_solve_b");
+    }
+
+    if let (Some(solve_a), Some(solve_b)) = (&solve_a, &solve_b) {
+      group.bench_function("full", |b| {
+        b.iter_with_large_drop(|| {
+          let input = parse(black_box(input));
+          let a = solve_a(black_box(&input));
+          let b = solve_b(black_box(&input));
+          (input, a, b)
+        });
+      });
     }
   }
 
