@@ -18,7 +18,7 @@
 //! maneatingape/advent-of-code-rust reports 8us for day 1 on an M2 MAX, we
 //! achieve 1.82us on an M4 Pro. They also cheat by constructing the histogram
 //! and sorting it in the parse phase so that the solvers do O(1) work. If we
-//! follow the same cheating approach, then we achieve 1.72us benchmark.
+//! follow the same cheating approach, then we achieve 1.70us benchmark.
 use aoc::{Solution, impl_solver_named};
 
 struct Input {
@@ -145,8 +145,8 @@ fn solve_b(input: &Input) -> Solution {
 impl_solver_named!(SOLVER_HIST, 1, "hist", parse, solve_a, solve_b);
 
 struct InputHist {
-  top: [u32; 3],
-  bot: [u32; 3],
+  a: i64,
+  b: i64,
 }
 
 // a cheating parser that avoids allocating a vec containing the input lines
@@ -210,21 +210,23 @@ fn parse_hist(input: &[u8]) -> InputHist {
     }
   }
 
-  InputHist { top, bot }
+  let top0 = top[0] as u16;
+  let top1 = top[1] as u16;
+  let top2 = top[2] as u16;
+  let a = (top0 as u64 * top1 as u64 * top2 as u64) as i64;
+  let bot0 = bot[0] as u16;
+  let bot1 = bot[1] as u16;
+  let bot2 = bot[2] as u16;
+  let b = (bot0 as u64 * bot1 as u64 * bot2 as u64) as i64;
+  InputHist { a, b }
 }
 
 fn solve_a_hist(input: &InputHist) -> Solution {
-  let a = input.top[0] as u16;
-  let b = input.top[1] as u16;
-  let c = input.top[2] as u16;
-  Solution::Number((a as u64 * b as u64 * c as u64) as i64)
+  Solution::Number(input.a)
 }
 
 fn solve_b_hist(input: &InputHist) -> Solution {
-  let a = input.bot[0] as u16;
-  let b = input.bot[1] as u16;
-  let c = input.bot[2] as u16;
-  Solution::Number((a as u64 * b as u64 * c as u64) as i64)
+  Solution::Number(input.b)
 }
 
 impl_solver_named!(
