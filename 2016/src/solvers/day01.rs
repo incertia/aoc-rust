@@ -23,7 +23,7 @@ impl FromStr for Instruction {
     let turn = match chars.next().ok_or(())? {
       'L' => Ok(Turn::Left),
       'R' => Ok(Turn::Right),
-      _ => unreachable!(),
+      _ => Err(()),
     }?;
     let dist = chars.as_str().parse().map_err(|_| ())?;
     Ok(Self { turn, dist })
