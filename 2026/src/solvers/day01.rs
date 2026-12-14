@@ -18,7 +18,7 @@
 //! maneatingape/advent-of-code-rust reports 8us for day 1 on an M2 MAX, we
 //! achieve 1.82us on an M4 Pro. They also cheat by constructing the histogram
 //! and sorting it in the parse phase so that the solvers do O(1) work. If we
-//! follow the same cheating approach, then we achieve 1.70us benchmark.
+//! follow the same cheating approach, then we achieve 1.60us benchmark.
 use aoc::{Solution, impl_solver_named};
 
 struct Input {
@@ -26,32 +26,21 @@ struct Input {
   len: usize,
 }
 
-unsafe fn parse_fixed<const N: usize>(input: &[u8]) -> u16 {
+fn parse_fixed<const STRIDE: usize>(input: &[u8; STRIDE]) -> u16 {
   let mut acc = 0;
-  for i in 0..N {
-    acc = acc * 10 + (unsafe { input.get_unchecked(i) } - b'0') as u16;
+  for i in 0..STRIDE - 1 {
+    acc = acc * 10 + (input[i] - b'0') as u16;
   }
   acc
 }
 
 // by parsing the input as fixed size chunks, we can avoid performance losses
 // from comparing bytes to '\n' and branching.
-fn parse_records<const N: usize, const STRIDE: usize>(
-  input: &[u8],
-) -> Vec<u16> {
-  assert_eq!(STRIDE, N + 1);
-
-  let (chunks, tail) = input.as_chunks::<STRIDE>();
+fn parse_records<const STRIDE: usize>(input: &[u8]) -> Vec<u16> {
+  // drop the last batch if it's malformed (i.e. no trailing newline)
+  let (chunks, _) = input.as_chunks::<STRIDE>();
   let mut nums = Vec::with_capacity(input.len().div_ceil(STRIDE));
-
-  nums.extend(chunks.iter().map(|s| unsafe { parse_fixed::<N>(s) }));
-
-  // handle an input without a trailing newline
-  if !tail.is_empty() {
-    assert_eq!(tail.len(), N);
-    nums.push(unsafe { parse_fixed::<N>(tail) });
-  }
-
+  nums.extend(chunks.iter().map(|s| parse_fixed::<STRIDE>(s)));
   nums
 }
 
@@ -64,10 +53,10 @@ fn parse(input: &[u8]) -> Input {
   // call the compiler optimized implementations of parse_fixed
   let nums = match len {
     0 => Vec::new(),
-    1 => parse_records::<1, 2>(input),
-    2 => parse_records::<2, 3>(input),
-    3 => parse_records::<3, 4>(input),
-    4 => parse_records::<4, 5>(input),
+    1 => parse_records::<2>(input),
+    2 => parse_records::<3>(input),
+    3 => parse_records::<4>(input),
+    4 => parse_records::<5>(input),
     n => panic!("unsupported number length: {n}"),
   };
 
@@ -150,25 +139,14 @@ struct InputHist {
 }
 
 // a cheating parser that avoids allocating a vec containing the input lines
-fn build_hist<const N: usize, const STRIDE: usize>(input: &[u8]) -> Vec<u16> {
-  assert_eq!(STRIDE, N + 1);
-
-  let mut hist = vec![0u16; 10usize.pow(N as u32)];
-  let (chunks, tail) = input.as_chunks::<STRIDE>();
-
+fn build_hist<const STRIDE: usize>(input: &[u8]) -> Vec<u16> {
+  let mut hist = vec![0u16; 10usize.pow(STRIDE as u32 - 1)];
+  let (chunks, _) = input.as_chunks::<STRIDE>();
   for s in chunks {
-    let x = unsafe { parse_fixed::<N>(s) };
+    let x = parse_fixed::<STRIDE>(s);
     let count = unsafe { hist.get_unchecked_mut(x as usize) };
     *count += 1;
   }
-
-  if !tail.is_empty() {
-    assert_eq!(tail.len(), N);
-    let x = unsafe { parse_fixed::<N>(tail) };
-    let count = unsafe { hist.get_unchecked_mut(x as usize) };
-    *count += 1;
-  }
-
   hist
 }
 
@@ -180,10 +158,10 @@ fn parse_hist(input: &[u8]) -> InputHist {
     .unwrap_or(input.len());
 
   let hist = match len {
-    1 => build_hist::<1, 2>(input),
-    2 => build_hist::<2, 3>(input),
-    3 => build_hist::<3, 4>(input),
-    4 => build_hist::<4, 5>(input),
+    1 => build_hist::<2>(input),
+    2 => build_hist::<3>(input),
+    3 => build_hist::<4>(input),
+    4 => build_hist::<5>(input),
     n => panic!("unsupported number length: {n}"),
   };
 
