@@ -17,7 +17,8 @@
 //!
 //! maneatingape/advent-of-code-rust reports 8us for day 1 on an M2 MAX, we
 //! achieve 1.82us on an M4 MAX. They also cheat by constructing the histogram
-//! and sorting it in the parse phase so that the solvers do O(1) work.
+//! and sorting it in the parse phase so that the solvers do O(1) work. If we
+//! follow the same cheating approach, then we achieve 1.72us benchmark.
 use aoc::{Solution, impl_solver_named};
 
 struct Input {
@@ -141,4 +142,96 @@ fn solve_b(input: &Input) -> Solution {
   Solution::Number((a as u64 * b as u64 * c as u64) as i64)
 }
 
-impl_solver_named!(SOLVER_ITER, 1, "hist", parse, solve_a, solve_b);
+impl_solver_named!(SOLVER_HIST, 1, "hist", parse, solve_a, solve_b);
+
+struct InputHist {
+  top: [u32; 3],
+  bot: [u32; 3],
+}
+
+// a cheating parser that avoids allocating a vec containing the input lines
+fn build_hist<const N: usize, const STRIDE: usize>(input: &[u8]) -> Vec<u16> {
+  assert_eq!(STRIDE, N + 1);
+
+  let mut hist = vec![0u16; 10usize.pow(N as u32)];
+  let (chunks, tail) = input.as_chunks::<STRIDE>();
+
+  for s in chunks {
+    let x = unsafe { parse_fixed::<N>(s) };
+    let count = unsafe { hist.get_unchecked_mut(x as usize) };
+    *count += 1;
+  }
+
+  if !tail.is_empty() {
+    assert_eq!(tail.len(), N);
+    let x = unsafe { parse_fixed::<N>(tail) };
+    let count = unsafe { hist.get_unchecked_mut(x as usize) };
+    *count += 1;
+  }
+
+  hist
+}
+
+// a cheating parser that precomputes all the work so that its solvers are O(1)
+fn parse_hist(input: &[u8]) -> InputHist {
+  let len = input
+    .iter()
+    .position(|&c| c == b'\n')
+    .unwrap_or(input.len());
+
+  let hist = match len {
+    1 => build_hist::<1, 2>(input),
+    2 => build_hist::<2, 3>(input),
+    3 => build_hist::<3, 4>(input),
+    4 => build_hist::<4, 5>(input),
+    n => panic!("unsupported number length: {n}"),
+  };
+
+  let mut top = [0u32; 3];
+  let mut bot = [u32::MAX; 3];
+
+  for (x, count) in hist.into_iter().enumerate() {
+    if count == 0 {
+      continue;
+    }
+
+    let count = count as u32;
+
+    if count > top[2] >> 16 {
+      let p = pack(x as u16, count as u16);
+      (top[1], top[2]) = order(top[1], p);
+      (top[0], top[1]) = order(top[0], top[1]);
+    }
+
+    if count < bot[2] >> 16 {
+      let p = pack(x as u16, count as u16);
+      (bot[2], bot[1]) = order(bot[1], p);
+      (bot[1], bot[0]) = order(bot[0], bot[1]);
+    }
+  }
+
+  InputHist { top, bot }
+}
+
+fn solve_a_hist(input: &InputHist) -> Solution {
+  let a = input.top[0] as u16;
+  let b = input.top[1] as u16;
+  let c = input.top[2] as u16;
+  Solution::Number((a as u64 * b as u64 * c as u64) as i64)
+}
+
+fn solve_b_hist(input: &InputHist) -> Solution {
+  let a = input.bot[0] as u16;
+  let b = input.bot[1] as u16;
+  let c = input.bot[2] as u16;
+  Solution::Number((a as u64 * b as u64 * c as u64) as i64)
+}
+
+impl_solver_named!(
+  SOLVER_CHEATING,
+  1,
+  "hist-cheating",
+  parse_hist,
+  solve_a_hist,
+  solve_b_hist
+);
