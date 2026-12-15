@@ -77,13 +77,13 @@ mod test {
     let solver = AdventSolver::new(
       1,
       None,
-      |input| specialize::run(input, parse, Some(solve_a), Some(solve_b)),
+      |input| specialize::run(input, Some(parse), Some(solve_a), Some(solve_b)),
       |input, criterion, group_name| {
         specialize::bench(
           input,
           criterion,
           group_name,
-          parse,
+          Some(parse),
           Some(solve_a),
           Some(solve_b),
         )
