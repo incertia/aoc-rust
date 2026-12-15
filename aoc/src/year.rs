@@ -1,8 +1,10 @@
-use crate::{AdventRuntimeError, AdventSolver};
+use std::io::{Read, Write};
 
 use criterion::Criterion;
+use regex::Regex;
 use reqwest::blocking::Client;
-use std::io::{Read, Write};
+
+use crate::{AdventRuntimeError, AdventSolver};
 
 #[derive(Clone, Copy, Debug, Default, Hash)]
 pub struct AdventYearSolver {
@@ -61,17 +63,24 @@ impl AdventYearSolver {
     Self { year, solvers }
   }
 
-  pub fn run(&self, day: i64) -> Result<(), AdventRuntimeError> {
+  pub fn run(
+    &self,
+    day: i64,
+    filter: Option<&Regex>,
+  ) -> Result<(), AdventRuntimeError> {
     let input = load_input(self.year, day)?;
 
     let mut ran = 0;
-    for s in self.solvers {
-      if s.day() == day {
-        let report = s.run(&input);
-        ran += 1;
-        println!("report for {}", s.name());
-        print!("{report}");
+    for s in self.solvers.iter().filter(|s| s.day() == day) {
+      // if the filter doesn't match, skip this solver
+      if filter.is_some_and(|f| !f.is_match(s.name())) {
+        continue;
       }
+
+      let report = s.run(&input);
+      ran += 1;
+      println!("report for {}", s.name());
+      print!("{report}");
     }
 
     println!("ran {} solver{}", ran, if ran == 1 { "" } else { "s" });
@@ -79,19 +88,31 @@ impl AdventYearSolver {
     Ok(())
   }
 
-  pub fn bench(
+  fn bench_day(
     &self,
     day: i64,
     criterion: &mut Criterion,
   ) -> Result<(), AdventRuntimeError> {
     let input = load_input(self.year, day)?;
 
-    for s in self.solvers {
-      if s.day() == day {
-        let group_name = format!("{}/{:02}/{}", self.year, day, s.name());
+    for s in self.solvers.iter().filter(|s| s.day() == day) {
+      let name = format!("{}/{:02}/{}", self.year, day, s.name());
+      s.bench(&input, criterion, &name);
+    }
 
-        s.bench(&input, criterion, &group_name);
-      }
+    Ok(())
+  }
+
+  pub fn bench(
+    &self,
+    criterion: &mut Criterion,
+  ) -> Result<(), AdventRuntimeError> {
+    let mut days = self.solvers.iter().map(|s| s.day()).collect::<Vec<_>>();
+    days.sort_unstable();
+    days.dedup();
+
+    for day in days {
+      self.bench_day(day, criterion)?;
     }
 
     Ok(())

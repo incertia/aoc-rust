@@ -6,4 +6,5 @@ edition = "2024"
 [dependencies]
 clap = { workspace = true, features = ["derive"] }
 criterion = { workspace = true }
+regex = { workspace = true }
 reqwest = { workspace = true, features = ["blocking", "rustls"] }

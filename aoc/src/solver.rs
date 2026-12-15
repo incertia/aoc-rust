@@ -56,7 +56,7 @@ impl AdventSolver {
 #[cfg(test)]
 mod test {
   use super::AdventSolver;
-  use crate::{specialize, Solution};
+  use crate::{Solution, specialize};
 
   type Input = Vec<u8>;
   const TEST_STRING: &[u8] =
