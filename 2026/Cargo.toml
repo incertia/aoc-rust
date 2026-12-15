@@ -5,3 +5,5 @@ edition = "2024"
 
 [dependencies]
 aoc = { workspace = true }
+memchr = { workspace = true, features = ["std"] }
+rayon = { workspace = true }
