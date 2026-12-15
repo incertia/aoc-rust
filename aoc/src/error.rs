@@ -3,6 +3,7 @@ pub enum AdventRuntimeError {
   Io(std::io::Error),
   Regex(regex::Error),
   Reqwest(reqwest::Error),
+  UnknownYear(i64),
 }
 
 impl From<std::io::Error> for AdventRuntimeError {

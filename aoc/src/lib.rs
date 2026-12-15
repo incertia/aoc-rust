@@ -1,3 +1,4 @@
+mod day;
 mod entry;
 mod error;
 pub mod macros;
@@ -6,7 +7,8 @@ mod solver;
 pub mod specialize;
 mod year;
 
-pub use entry::aoc_main;
+pub use entry::{aoc_main, aoc_year_main};
+pub use error::AdventRuntimeError;
 pub use report::{RunReport, Timed};
 
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
@@ -24,6 +26,6 @@ impl std::fmt::Display for Solution {
   }
 }
 
-pub use error::AdventRuntimeError;
+pub use day::AdventDaySolver;
 pub use solver::AdventSolver;
 pub use year::AdventYearSolver;

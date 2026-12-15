@@ -15,8 +15,8 @@ macro_rules! impl_solver {
     @register $id:ident, $day:literal, $name:expr
     $(, $p:path $(, $a:path $(, $b:path)?)?)?
   ) => {
-    pub const $id: $crate::AdventSolver =
-      $crate::AdventSolver::new(
+    pub const $id: $crate::AdventDaySolver =
+      $crate::AdventDaySolver::new(
         $day,
         $name,
         |input| {

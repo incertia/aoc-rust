@@ -1,7 +1,7 @@
 mod solvers;
 
-use aoc::aoc_main;
+use aoc::aoc_year_main;
 
 fn main() -> Result<(), aoc::AdventRuntimeError> {
-  aoc_main(&solvers::SOLVER)
+  aoc_year_main(&solvers::SOLVER)
 }

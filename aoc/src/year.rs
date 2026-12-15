@@ -4,12 +4,12 @@ use criterion::Criterion;
 use regex::Regex;
 use reqwest::blocking::Client;
 
-use crate::{AdventRuntimeError, AdventSolver};
+use crate::{AdventDaySolver, AdventRuntimeError};
 
 #[derive(Clone, Copy, Debug, Default, Hash)]
 pub struct AdventYearSolver {
   pub year: i64,
-  pub solvers: &'static [AdventSolver],
+  pub solvers: &'static [AdventDaySolver],
 }
 
 fn load_input(year: i64, day: i64) -> Result<Vec<u8>, AdventRuntimeError> {
@@ -59,7 +59,7 @@ fn load_input(year: i64, day: i64) -> Result<Vec<u8>, AdventRuntimeError> {
 }
 
 impl AdventYearSolver {
-  pub const fn new(year: i64, solvers: &'static [AdventSolver]) -> Self {
+  pub const fn new(year: i64, solvers: &'static [AdventDaySolver]) -> Self {
     Self { year, solvers }
   }
 
