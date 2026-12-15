@@ -2,12 +2,16 @@
 resolver = "3"
 members = [
   "aoc",
+  "bin",
   "2016",
   "2026",
 ]
+default-members = ["bin"]
 
 [workspace.dependencies]
 aoc = { path = "aoc" }
+aoc-2016 = { path = "2016" }
+aoc-2026 = { path = "2026" }
 
 clap = { version = "4.6.10", default-features = false }
 criterion = { version = "0.8.2", default-features = false }
