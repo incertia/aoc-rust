@@ -5,7 +5,7 @@ use crate::{AdventRuntimeError, AdventYearSolver};
 
 #[derive(Clone, Copy, Debug, Default, Hash)]
 pub struct AdventSolver {
-  pub years: &'static [AdventYearSolver],
+  years: &'static [AdventYearSolver],
 }
 
 impl AdventSolver {
@@ -22,7 +22,7 @@ impl AdventSolver {
     self
       .years
       .iter()
-      .find(|s| s.year == year)
+      .find(|s| s.year() == year)
       .ok_or(AdventRuntimeError::UnknownYear(year))?
       .run(day, filter)
   }
