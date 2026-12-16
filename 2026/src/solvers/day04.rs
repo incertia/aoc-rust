@@ -9,7 +9,7 @@
 //! results in the primary 4-line phase, a secondary 2-line phase, and then the
 //! final single line phase reduces to `parse_swar`.
 //!
-//! `parse_swar` comes in at 22.8us and `parse_neon4` comes in at 12.4us.
+//! `parse_swar` comes in at 22.1us and `parse_neon4` comes in at 12.3us.
 use aoc::{Solution, impl_solver_named};
 
 // tracks the divisors of each small test
@@ -87,7 +87,75 @@ unsafe fn load_2words(ptr: *const u8) -> (u64, u64, usize, usize) {
 }
 
 #[inline]
-// given an 8x8 bit matrix inside a u64, transpose that matrix
+// interpret x as an 8x8 bit matrix, where the bit at row r and column c
+// occupies position 8*r + c
+//
+// the bit address therefore consists of six bits:
+//
+//   r2 r1 r0 | c2 c1 c0
+//
+// transposing the matrix amounts to exchanging the row and column components of
+// every bit address
+//
+// we accomplish this with three independent logical address bit swaps:
+//
+//   before   r2 r1 r0 | c2 c1 c0
+//   step 1   r2 r1 c0 | c2 c1 r0   (swaps 0)
+//   step 2   r2 c1 c0 | c2 r1 r0   (swaps 1)
+//   step 3   c2 c1 c0 | r2 r1 r0   (swaps 2)
+//
+// to exchange row and column bits of weights s = 1, 2, 4, we will perform an
+// operation called a delta swap, which has the form:
+//
+//   t = (x ^ (x >> d)) & mask
+//   x ^= t ^ (t << d)
+//
+// the first xor identifies differing pairs of bits at distance d, and the mask
+// selects the pairs to exchange (by selecting one half)
+//
+// the final xors toggle both bits of every differing selected pair, effectively
+// swapping them
+//
+// geometrically, each step exchanges the upper-right and lower-left quadrants
+// of progressively larger square submatrices:
+//
+//   +---+---+      +---+---+
+//   | A | B |      | A | C |
+//   +---+---+  ->  +---+---+
+//   | C | D |      | B | D |
+//   +---+---+      +---+---+
+//
+// the mask selects all bits in the upper-right quadrant (B) of each submatrix
+//
+// for quadrants of side length s, these are the positions satisfying
+//
+//   (r & s) == 0 && (c & s) != 0
+//
+// the corresponding bit in the lower-left quadrant (C) is at (r+s, c-s), so its
+// bit address has distance 8*s - s = 7*s, yielding d = 7, 14, 28
+//
+// consequently, x >> d aligns quadrant C with quadrant B, allowing us to
+// compare bits via xor
+//
+//   s = 1       s = 2       s = 4
+//
+//   .#.#.#.#    ..##..##    ....####
+//   ........    ..##..##    ....####
+//   .#.#.#.#    ........    ....####
+//   ........    ........    ....####
+//   .#.#.#.#    ..##..##    ........
+//   ........    ..##..##    ........
+//   .#.#.#.#    ........    ........
+//   ........    ........    ........
+//
+// since column 0 corresponds to the lsb of each byte, the selected rows are
+// encoded as 0xaa, 0xcc, and 0xf0, respectively
+//
+// packing these rows into a u64 gives the masks:
+//
+//   0x00aa_00aa_00aa_00aa
+//   0x0000_cccc_0000_cccc
+//   0x0000_0000_f0f0_f0f0
 fn transpose(mut x: u64) -> u64 {
   let t = (x ^ (x >> 7)) & 0x00aa_00aa_00aa_00aa;
   x ^= t ^ (t << 7);
@@ -145,38 +213,124 @@ fn parse_2words_neon(
   use core::arch::aarch64::*;
 
   // load w0 and w1 into two independent u64s
-  let mut x = vsetq_lane_u64::<1>(w1, vdupq_n_u64(w0));
+  let x = vsetq_lane_u64::<1>(w1, vdupq_n_u64(w0));
 
   // transpose two independent 8x8 bit matrices
   let t = vandq_u64(
     veorq_u64(x, vshrq_n_u64::<7>(x)),
     vdupq_n_u64(0x00aa_00aa_00aa_00aa),
   );
-  x = veorq_u64(x, veorq_u64(t, vshlq_n_u64::<7>(t)));
+  let x = veorq_u64(x, veorq_u64(t, vshlq_n_u64::<7>(t)));
 
   let t = vandq_u64(
     veorq_u64(x, vshrq_n_u64::<14>(x)),
     vdupq_n_u64(0x0000_cccc_0000_cccc),
   );
-  x = veorq_u64(x, veorq_u64(t, vshlq_n_u64::<14>(t)));
+  let x = veorq_u64(x, veorq_u64(t, vshlq_n_u64::<14>(t)));
 
-  let t = vandq_u64(
-    veorq_u64(x, vshrq_n_u64::<28>(x)),
-    vdupq_n_u64(0x0000_0000_f0f0_f0f0),
-  );
-  x = veorq_u64(x, veorq_u64(t, vshlq_n_u64::<28>(t)));
+  // conventional final transpose phase, which performs the third delta swap in
+  // the scalar SWAR transpose
+  // let t = vandq_u64(
+  //   veorq_u64(x, vshrq_n_u64::<28>(x)),
+  //   vdupq_n_u64(0x0000_0000_f0f0_f0f0),
+  // );
+  // let x = veorq_u64(x, veorq_u64(t, vshlq_n_u64::<28>(t)));
 
   // construct the length mask for each line
-  let mask = vset_lane_u32::<1>((1u32 << n1) - 1, vdup_n_u32((1u32 << n0) - 1));
+  // let mask = vset_lane_u32::<1>((1u32 << n1) - 1, vdup_n_u32((1u32 << n0) - 1));
 
   // extract and narrow the four relevant planes from both words
-  let known = vand_u32(vmovn_u64(vshrq_n_u64::<48>(x)), mask);
-  let colors = vmovn_u64(vshrq_n_u64::<16>(x));
+  // let known = vand_u32(vmovn_u64(vshrq_n_u64::<48>(x)), mask);
+  // let colors = vmovn_u64(vshrq_n_u64::<16>(x));
 
   // combine the known bitmask with the color bits and perform the final or to
   // obtain two independent u32s
-  let colors = vand_u32(colors, vmul_u32(known, vdup_n_u32(0x010101)));
-  vorr_u32(colors, vshl_n_u32::<24>(known))
+  // let colors = vand_u32(colors, vmul_u32(known, vdup_n_u32(0x010101)));
+  // vorr_u32(colors, vshl_n_u32::<24>(known))
+
+  // replace the above commented out code with a fused step
+  //
+  // the first two transpose steps (shifts by 7 and 14) transpose each of the
+  // four 4x4 quadrants of the original 8x8 bit matrix
+  //
+  // consequently, each byte now contains two independent 4-bit fragments of the
+  // final bit planes
+  //
+  // for 0 <= k < 4, the layout is:
+  //
+  //              high nibble           low nibble
+  // byte k       plane k+4, chars 0-3  plane k, chars 0-3
+  // byte k+4     plane k+4, chars 4-7  plane k, chars 4-7
+  //
+  // the previous final transpose stage (delta swap at 28) swaps relevant nibbles
+  // between the two halves, constructing all eight bit planes
+  //
+  // however, we only need planes 2, 3, 4, and 6, so we can fuse the final
+  // transpose step with the extraction and packing of the four planes we want
+  //
+  // each desired output plane requires two source bytes:
+  //
+  // plane  source bytes  relevant nibbles
+  // 2      2, 6          low
+  // 3      3, 7          low
+  // 4      0, 4          high
+  // 6      2, 6          high
+  //
+  // notice that planes 2 and 6 are constructed from the same pair of bytes, but
+  // use different nibbles
+  //
+  // we gather these pairs into consecutive bytes using tbl, adding 8 to each
+  // index for the second word
+  const PLANES: [u8; 16] =
+    [2, 6, 3, 7, 0, 4, 2, 6, 10, 14, 11, 15, 8, 12, 10, 14];
+
+  // our final extraction uses shrn<4> on each u16
+  // this keeps the middle two nibbles of every pair of bytes:
+  //
+  //     odd byte     even byte
+  // +------+------+------+------+
+  // | high | low  | high | low  |
+  // +------+------+------+------+
+  //        |             |
+  //        +------+------+
+  //        | high | low  |
+  //        +------+------+
+  //          output byte
+  //
+  // when both fragments are in the low nibble, we shift the even byte left
+  // when both fragments are in the high nibble, we shift the odd byte right
+  const PLANE_SHIFTS: [i8; 16] =
+    [4, 0, 4, 0, 0, -4, 0, -4, 4, 0, 4, 0, 0, -4, 0, -4];
+
+  // gather the byte pairs for the four desired planes of each line
+  let x = vqtbl1q_u8(vreinterpretq_u8_u64(x), unsafe {
+    vld1q_u8(PLANES.as_ptr())
+  });
+
+  // align the relevant nibbles for extraction
+  let x = vshlq_u8(x, unsafe { vld1q_s8(PLANE_SHIFTS.as_ptr()) });
+
+  // combine each pair of nibbles into an 8-bit plane
+  //
+  // the resulting eight bytes contain two independent u32s, each consisting of
+  // three color planes and a known mask
+  //
+  // this replaces the final transpose stage and subsequent plane extraction
+  // with just tbl, ushl, and shrn
+  let packed = vreinterpret_u32_u8(vshrn_n_u16::<4>(vreinterpretq_u16_u8(x)));
+
+  // this is the length mask for each line, which excludes characters beyond
+  // their respective newlines
+  let mask = vset_lane_u32::<1>((1u32 << n1) - 1, vdup_n_u32((1u32 << n0) - 1));
+
+  // restrict the known mask to the current line
+  let known = vand_u32(vshr_n_u32::<24>(packed), mask);
+
+  // replicate the known mask across all four bytes
+  let known = vmul_u32(known, vdup_n_u32(0x0101_0101));
+
+  // clear unknown colors and data beyond the current line
+  vand_u32(packed, known)
 }
 
 #[cfg(all(target_arch = "aarch64", target_feature = "neon"))]
