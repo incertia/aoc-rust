@@ -203,7 +203,9 @@ unsafe fn parse_words_neon2(
 // and sum of the four shortest period lengths
 //
 // SAFETY: ptr points to >= 36 readable bytes
-unsafe fn parse_block_neon4(ptr: *const u8) -> (Block, usize, usize) {
+unsafe fn parse_block_neon4(
+  ptr: *const u8,
+) -> (core::arch::aarch64::uint32x4_t, usize, usize) {
   // SAFETY: at least 36 readable bytes remain
   let (w0, w1, n0, n1) = unsafe { load_2words(ptr) };
   let n01 = n0 + n1;
@@ -266,7 +268,7 @@ fn concat_words_neon4(
   n0: usize,
   n01: usize,
   n2: usize,
-) -> Block {
+) -> core::arch::aarch64::uint32x4_t {
   use core::arch::aarch64::*;
 
   // concatenate each pair into four 16-bit planes, then widen
@@ -275,19 +277,7 @@ fn concat_words_neon4(
   let hi = vmovl_u16(concat_pair_neon(b, n2));
 
   // shift the second pair by the combined length of the first pair
-  let joined = vorrq_u32(lo, vshlq_u32(hi, vdupq_n_s32(n01 as i32)));
-
-  // extract all 4 planes using 2 scalar register transfers
-  let joined = vreinterpretq_u64_u32(joined);
-  let lo = vgetq_lane_u64::<0>(joined);
-  let hi = vgetq_lane_u64::<1>(joined);
-
-  Block {
-    known: hi >> 32,
-    b0: (lo as u32) as u64,
-    b1: lo >> 32,
-    b2: (hi as u32) as u64,
-  }
+  vorrq_u32(lo, vshlq_u32(hi, vdupq_n_s32(n01 as i32)))
 }
 
 #[inline]
@@ -444,14 +434,15 @@ fn shortest_period_small_neon2(b: core::arch::aarch64::uint32x2_t) -> usize {
   }
 }
 
+#[repr(C)]
 #[derive(Clone, Copy, Default)]
 // helper struct that keeps track of the 4 planes we are interested in, 64 bits
 // at a time
 struct Block {
-  known: u64,
   b0: u64,
   b1: u64,
   b2: u64,
+  known: u64,
 }
 
 impl Block {
@@ -516,6 +507,30 @@ impl Block {
     self.b1 |= other.b1;
     self.b2 |= other.b2;
   }
+
+  #[cfg(all(target_arch = "aarch64", target_feature = "neon"))]
+  #[target_feature(enable = "neon")]
+  #[inline]
+  fn merge_shifted_neon(
+    &mut self,
+    lo: core::arch::aarch64::uint64x2_t,
+    hi: core::arch::aarch64::uint64x2_t,
+    r: i64,
+  ) {
+    use core::arch::aarch64::*;
+
+    let shift = vdupq_n_s64(r);
+    let lo = vshlq_u64(lo, shift);
+    let hi = vshlq_u64(hi, shift);
+
+    let ptr = (self as *mut Self).cast::<u64>();
+
+    // SAFETY: Block contains four consecutive u64s
+    unsafe {
+      vst1q_u64(ptr, vorrq_u64(vld1q_u64(ptr), lo));
+      vst1q_u64(ptr.add(2), vorrq_u64(vld1q_u64(ptr.add(2)), hi));
+    }
+  }
 }
 
 struct Pattern {
@@ -542,6 +557,40 @@ impl Pattern {
   // SAFETY: n <= 16 and sufficient capacity remains, excluding the ending block
   unsafe fn append_medium(&mut self, b: u64, n: usize) {
     unsafe { self.append_block(Block::from_medium(b), n) };
+  }
+
+  #[cfg(all(target_arch = "aarch64", target_feature = "neon"))]
+  #[target_feature(enable = "neon")]
+  #[inline]
+  // SAFETY: n <= 32 and sufficient capacity remains, excluding the ending block
+  unsafe fn append_neon(
+    &mut self,
+    b: core::arch::aarch64::uint32x4_t,
+    n: usize,
+  ) {
+    use core::arch::aarch64::*;
+
+    let q = self.len / 64;
+    let r = self.len % 64;
+
+    // widen four 32-bit planes into four 64-bit planes
+    let lo = vmovl_u32(vget_low_u32(b));
+    let hi = vmovl_high_u32(b);
+
+    // SAFETY: sufficient capacity remains
+    unsafe { self.blocks.get_unchecked_mut(q) }
+      .merge_shifted_neon(lo, hi, r as i64);
+
+    if r + n > 64 {
+      // SAFETY: sufficient capacity remains
+      unsafe { self.blocks.get_unchecked_mut(q + 1) }.merge_shifted_neon(
+        lo,
+        hi,
+        r as i64 - 64,
+      );
+    }
+
+    self.len += n;
   }
 
   #[inline]
@@ -769,7 +818,7 @@ fn parse_neon4(input: &[u8]) -> Input {
     a += sum;
 
     // SAFETY: n <= 64 and Pattern::new allocates enough
-    unsafe { pattern.append_block(joined, n) };
+    unsafe { pattern.append_neon(joined, n) };
 
     i += n + 4;
   }
