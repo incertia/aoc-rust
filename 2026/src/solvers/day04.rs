@@ -29,6 +29,39 @@ const DIVISORS: [u8; 8] = [
 #[cfg(all(target_arch = "aarch64", target_feature = "neon"))]
 const SHIFTS: [i8; 8] = [0, -1, -2, -3, -4, -5, -6, -7];
 
+#[cfg(all(target_arch = "aarch64", target_feature = "neon"))]
+// maps a 7-bit conflict distance mask to the shortest valid period
+//
+// if bit d - 1 is set, there exists a pair of incompatible known characters
+// separated by distance d
+//
+// any divisor p of d is therefore an invalid period, since characters
+// separated by a multiple of p must agree
+//
+// for each possible conflict mask, we accumulate the invalid periods
+// using DIVISORS and extract the smallest period that is not invalid
+const PERIOD_LUT: [u8; 128] = {
+  let mut lut = [0; 128];
+  let mut c = 0;
+
+  while c < 128 {
+    let mut invalid = 0u8;
+    let mut d = 1;
+
+    while d < 8 {
+      if c & (1 << (d - 1)) != 0 {
+        invalid |= DIVISORS[d];
+      }
+      d += 1;
+    }
+
+    lut[c] = (!invalid).trailing_zeros() as u8 + 1;
+    c += 1;
+  }
+
+  lut
+};
+
 #[inline]
 // find the first occurrence of '\n' or return 8 otherwise
 // very convenient that if no newline is found, trailing_zeros returns 64
@@ -365,14 +398,9 @@ fn shortest_period_small_neon2(b: core::arch::aarch64::uint32x2_t) -> usize {
   const B2: [u8; 16] = [2, 2, 2, 2, 2, 2, 2, 2, 6, 6, 6, 6, 6, 6, 6, 6];
   const KNOWN: [u8; 16] = [3, 3, 3, 3, 3, 3, 3, 3, 7, 7, 7, 7, 7, 7, 7, 7];
 
-  // load shifts and divisors like in shortest_period_small_neon
-  // SAFETY: both lookup tables contain the required number of bytes
+  // SAFETY: the SHIFTS tables contains the required number of bytes
   let shifts = unsafe { vld1_s8(SHIFTS.as_ptr()) };
-  let divisors = unsafe { vld1_u8(DIVISORS.as_ptr()) };
-
-  // replicate shifts and divisors twice
   let shifts = vcombine_s8(shifts, shifts);
-  let divisors = vcombine_u8(divisors, divisors);
 
   // place the two packed words into a 128-bit lookup table
   let b = vreinterpret_u8_u32(b);
@@ -396,28 +424,26 @@ fn shortest_period_small_neon2(b: core::arch::aarch64::uint32x2_t) -> usize {
   // restrict comparisons to pairs of known characters
   let known = vandq_u8(known, vshlq_u8(known, shifts));
 
-  // invalidate the divisors of each conflicting distance
+  // compute conflicts, each byte is either 00 or ff
   let conflicts = vtstq_u8(diff, known);
-  let invalid = vandq_u8(conflicts, divisors);
 
-  // or the 8 different invalid bitsets together within each 64-bit result
-  let invalid = vreinterpretq_u64_u8(invalid);
-  let invalid = vorrq_u64(invalid, vshrq_n_u64::<32>(invalid));
-  let invalid = vorrq_u64(invalid, vshrq_n_u64::<16>(invalid));
-  let invalid = vorrq_u64(invalid, vshrq_n_u64::<8>(invalid));
+  // these weights are used to turn the conflicts into a power of 2
+  // representation of the conflict distance
+  let weights = vreinterpretq_u8_u64(vdupq_n_u64(0x4020_1008_0402_0100));
+  let weighted = vandq_u8(conflicts, weights);
 
-  // the low byte of each 64-bit lane now contains the invalid-period bitset for
-  // its corresponding line
-  let invalid = vreinterpretq_u8_u64(invalid);
+  // add the power of 2 represented conflicts together, computing an index we
+  // can use to extract via PERIOD_LUT
+  let sums = vpaddlq_u32(vpaddlq_u16(vpaddlq_u8(weighted)));
 
-  // trailing_zeros(!invalid) = leading_zeros(reverse_bits(!invalid))
-  let periods = vclzq_u8(vrbitq_u8(vmvnq_u8(invalid)));
+  let c0 = vgetq_lane_u64::<0>(sums) as usize;
+  let c1 = vgetq_lane_u64::<1>(sums) as usize;
 
-  // add the two zero-based period lengths
-  let sum = vadd_u8(vget_low_u8(periods), vget_high_u8(periods));
-
-  // extract the sum and apply +1 twice
-  vget_lane_u8::<0>(sum) as usize + 2
+  // SAFETY: each sum is at most 127
+  unsafe {
+    *PERIOD_LUT.get_unchecked(c0) as usize
+      + *PERIOD_LUT.get_unchecked(c1) as usize
+  }
 }
 
 #[derive(Clone, Copy, Default)]
