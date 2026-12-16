@@ -74,22 +74,29 @@ struct Input {
 // this performed worse than parse_swar
 // fn parse_min(input: &[u8]) -> Input {
 //   let input = input.strip_suffix(b"\n").unwrap_or(input);
-//   let mut wraps = 0u16;
-//   let mut prev = 6u8;
-//   let mut min = 6u8;
-//
-//   for &c in input {
-//     let cur = ((0x0256_1034u32 >> (c & 0x1c)) & 0xf) as u8;
-//     wraps += u16::from(cur <= prev);
-//     min = min.min(cur);
-//     prev = cur;
-//   }
-//
-//   Input {
-//     a: 6 * wraps as i64 + prev as i64 - 6,
-//     b: 6 * input.len() as i64 + min as i64 - 6,
-//   }
+//   parse_tail(input, input.len(), 0, 6, 6)
 // }
+
+#[inline]
+fn parse_tail(
+  tail: &[u8],
+  len: usize,
+  mut wraps: u16,
+  mut prev: u8,
+  mut min: u8,
+) -> Input {
+  for &c in tail {
+    let cur = ((0x0256_1034u32 >> (c & 0x1c)) & 7) as u8;
+    wraps += u16::from(cur <= prev);
+    min = min.min(cur);
+    prev = cur;
+  }
+
+  Input {
+    a: 6 * i64::from(wraps) + i64::from(prev) - 6,
+    b: 6 * len as i64 + i64::from(min) - 6,
+  }
+}
 
 // this performed measurably worse than parse_min
 // fn parse_or(input: &[u8]) -> Input {
@@ -148,29 +155,19 @@ fn parse_swar(input: &[u8]) -> Input {
   }
 
   // reduce the wrap counters
-  let mut wraps = wraps.to_le_bytes().into_iter().map(u16::from).sum::<u16>();
+  let wraps = wraps.to_le_bytes().into_iter().map(u16::from).sum::<u16>();
 
   // reduce the minimum and decode the indices
-  let mut min = mins
+  let min = mins
     .to_le_bytes()
     .into_iter()
     .fold(31u8, |a, b| a & b)
     .count_ones() as u8
     + 1;
 
-  let mut prev = prev.count_ones() as u8 + 1;
+  let prev = prev.count_ones() as u8 + 1;
 
-  for &c in tail {
-    let cur = ((0x0256_1034u32 >> (c & 0x1c)) & 0xf) as u8;
-    wraps += u16::from(cur <= prev);
-    min = min.min(cur);
-    prev = cur;
-  }
-
-  Input {
-    a: 6 * wraps as i64 + prev as i64 - 6,
-    b: 6 * input.len() as i64 + min as i64 - 6,
-  }
+  parse_tail(tail, input.len(), wraps, prev, min)
 }
 
 #[cfg(all(target_arch = "aarch64", target_feature = "neon"))]
@@ -230,25 +227,15 @@ fn parse_neon_unsafe(input: &[u8]) -> Input {
 
   // add all 16 of the 8 bit lanes together, which widens to u16 otherwise there
   // are overflow issues
-  let mut wraps = vaddlvq_u8(wraps);
+  let wraps = vaddlvq_u8(wraps);
 
   // compute the min of all 16 lanes
-  let mut min = vminvq_u8(mins);
+  let min = vminvq_u8(mins);
 
   // get the 15th byte of prev for the final parse_min pass
-  let mut prev = vgetq_lane_u8::<15>(prev);
+  let prev = vgetq_lane_u8::<15>(prev);
 
-  for &c in tail {
-    let cur = ((0x0256_1034u32 >> (c & 0x1c)) & 7) as u8;
-    wraps += u16::from(cur <= prev);
-    min = min.min(cur);
-    prev = cur;
-  }
-
-  Input {
-    a: 6 * i64::from(wraps) + i64::from(prev) - 6,
-    b: 6 * input.len() as i64 + i64::from(min) - 6,
-  }
+  parse_tail(tail, input.len(), wraps, prev, min)
 }
 
 #[cfg(all(target_arch = "aarch64", target_feature = "neon"))]
