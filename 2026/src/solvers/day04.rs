@@ -1,3 +1,15 @@
+//! Day 4 - Perilous Pier
+//!
+//! This day was a very good day for SWAR. We are able to get a perfect hash off
+//! of 3 bits and extract the length of the input very efficiently. I would
+//! check the file comments for the exact implementation details of
+//! `parse_swar`.
+//!
+//! To further optimize, we try to process 4 lines at a time using NEON. This
+//! results in the primary 4-line phase, a secondary 2-line phase, and then the
+//! final single line phase reduces to `parse_swar`.
+//!
+//! `parse_swar` comes in at 22.8us and `parse_neon4` comes in at 13.2us.
 use aoc::{Solution, impl_solver_named};
 
 // tracks the divisors of each small test
@@ -24,6 +36,21 @@ fn line_len(word: u64) -> usize {
   // the characters roygbv have bit 5 set, so we can test it to see if it's a
   // newline
   ((!word & 0x2020_2020_2020_2020).trailing_zeros() >> 3) as usize
+}
+
+#[inline]
+// loads 2 lines into a u64 word representation
+//
+// SAFETY: ptr points to >= 18 readable bytes
+unsafe fn load_2words(ptr: *const u8) -> (u64, u64, usize, usize) {
+  // SAFETY: >= 18 readable bytes
+  let w0 = u64::from_le(unsafe { ptr.cast::<u64>().read_unaligned() });
+  let n0 = line_len(w0);
+  // SAFETY: n0 <= 8, so at least 9 readable bytes remain
+  let w1 =
+    u64::from_le(unsafe { ptr.add(n0 + 1).cast::<u64>().read_unaligned() });
+  let n1 = line_len(w1);
+  (w0, w1, n0, n1)
 }
 
 #[inline]
@@ -76,7 +103,7 @@ fn parse_word(word: u64, n: usize) -> u32 {
 #[target_feature(enable = "neon")]
 #[inline]
 // runs parse_word but with 2-parallelism by using neon on two independent u64s
-fn parse_words_neon(
+fn parse_2words_neon(
   w0: u64,
   w1: u64,
   n0: usize,
@@ -122,9 +149,55 @@ fn parse_words_neon(
 #[cfg(all(target_arch = "aarch64", target_feature = "neon"))]
 #[target_feature(enable = "neon")]
 #[inline]
-// given two independent words produced by parse_words_neon, pack them into a
-// normal u64
-fn concat_words_neon(b: core::arch::aarch64::uint32x2_t, n0: usize) -> u64 {
+// parses two lines, returning their packed bit matrices, the length of
+// the first line, their combined length, and the sum of their periods
+//
+// SAFETY: ptr points to >= 18 readable bytes
+unsafe fn parse_words_neon2(
+  ptr: *const u8,
+) -> (core::arch::aarch64::uint32x2_t, usize, usize, usize) {
+  // SAFETY: >= 18 readable bytes
+  let (w0, w1, n0, n1) = unsafe { load_2words(ptr) };
+  let packed = parse_2words_neon(w0, w1, n0, n1);
+  let a = shortest_period_small_neon2(packed);
+  (packed, n0, n0 + n1, a)
+}
+
+#[cfg(all(target_arch = "aarch64", target_feature = "neon"))]
+#[target_feature(enable = "neon")]
+#[inline]
+// parses four lines into a Block, returning the block, character count,
+// and sum of the four shortest period lengths
+//
+// SAFETY: ptr points to >= 36 readable bytes
+unsafe fn parse_block_neon4(ptr: *const u8) -> (Block, usize, usize) {
+  // SAFETY: at least 36 readable bytes remain
+  let (w0, w1, n0, n1) = unsafe { load_2words(ptr) };
+  let n01 = n0 + n1;
+
+  // SAFETY: the first pair consumes at most 18 bytes, leaving
+  // at least 18 readable bytes
+  let (w2, w3, n2, n3) = unsafe { load_2words(ptr.add(n01 + 2)) };
+
+  let packed0 = parse_2words_neon(w0, w1, n0, n1);
+  let packed1 = parse_2words_neon(w2, w3, n2, n3);
+
+  let a =
+    shortest_period_small_neon2(packed0) + shortest_period_small_neon2(packed1);
+  let block = concat_words_neon4(packed0, packed1, n0, n01, n2);
+
+  (block, n01 + n2 + n3, a)
+}
+
+#[cfg(all(target_arch = "aarch64", target_feature = "neon"))]
+#[target_feature(enable = "neon")]
+#[inline]
+// given two independent 4x8 bit matrices, join them into a single 4x16 bit
+// matrix
+fn concat_pair_neon(
+  b: core::arch::aarch64::uint32x2_t,
+  n0: usize,
+) -> core::arch::aarch64::uint16x4_t {
   use core::arch::aarch64::*;
 
   // widen the eight 8-bit planes into eight 16-bit planes
@@ -136,10 +209,52 @@ fn concat_words_neon(b: core::arch::aarch64::uint32x2_t, n0: usize) -> u64 {
 
   // shift each plane of the second line by the length of the first
   // and concatenate the corresponding planes
-  let joined = vorr_u16(lo, vshl_u16(hi, vdup_n_s16(n0 as i16)));
+  vorr_u16(lo, vshl_u16(hi, vdup_n_s16(n0 as i16)))
+}
 
-  // transfer all four concatenated planes into one u64
-  vget_lane_u64::<0>(vreinterpret_u64_u16(joined))
+#[cfg(all(target_arch = "aarch64", target_feature = "neon"))]
+#[target_feature(enable = "neon")]
+#[inline]
+// given two independent bit matrices produced by parse_words_neon, pack them
+// into a normal u64
+fn concat_words_neon2(b: core::arch::aarch64::uint32x2_t, n0: usize) -> u64 {
+  use core::arch::aarch64::*;
+  // concat then extract
+  vget_lane_u64::<0>(vreinterpret_u64_u16(concat_pair_neon(b, n0)))
+}
+
+#[cfg(all(target_arch = "aarch64", target_feature = "neon"))]
+#[target_feature(enable = "neon")]
+#[inline]
+// concatenates four 4x8 bit matrices into a single Block
+fn concat_words_neon4(
+  a: core::arch::aarch64::uint32x2_t,
+  b: core::arch::aarch64::uint32x2_t,
+  n0: usize,
+  n01: usize,
+  n2: usize,
+) -> Block {
+  use core::arch::aarch64::*;
+
+  // concatenate each pair into four 16-bit planes, then widen
+  // the intermediate results into four 32-bit planes
+  let lo = vmovl_u16(concat_pair_neon(a, n0));
+  let hi = vmovl_u16(concat_pair_neon(b, n2));
+
+  // shift the second pair by the combined length of the first pair
+  let joined = vorrq_u32(lo, vshlq_u32(hi, vdupq_n_s32(n01 as i32)));
+
+  // extract all 4 planes using 2 scalar register transfers
+  let joined = vreinterpretq_u64_u32(joined);
+  let lo = vgetq_lane_u64::<0>(joined);
+  let hi = vgetq_lane_u64::<1>(joined);
+
+  Block {
+    known: hi >> 32,
+    b0: (lo as u32) as u64,
+    b1: lo >> 32,
+    b2: (hi as u32) as u64,
+  }
 }
 
 #[inline]
@@ -406,10 +521,10 @@ impl Pattern {
   }
 
   #[inline]
-  // appends a block of up to 16 characters
+  // appends a block of up to 64 characters
   //
   // SAFETY:
-  // 1. n <= 16
+  // 1. n <= 64
   // 2. self.len points into an allocated data block
   // 3. space for n characters remains, excluding the ending block
   unsafe fn append_block(&mut self, b: Block, n: usize) {
@@ -582,48 +697,67 @@ fn parse_swar(input: &[u8]) -> Input {
   }
 }
 
+// neon4 is faster
+// #[cfg(all(target_arch = "aarch64", target_feature = "neon"))]
+// fn parse_neon2(input: &[u8]) -> Input {
+//   let mut pattern = Pattern::new(input.len());
+//   let ptr = input.as_ptr();
+//   let mut i = 0;
+//   let mut a = 0;
+//
+//   // process two lines simultaneously
+//   while i + 18 <= input.len() {
+//     // SAFETY: >= 18 bytes remain
+//     let (packed, n0, n, sum) = unsafe { parse_words_neon2(ptr.add(i)) };
+//     a += sum;
+//
+//     // SAFETY: neon is guaranteed by the target
+//     let joined = unsafe { concat_words_neon2(packed, n0) };
+//
+//     // SAFETY: n <= 16 and Pattern::new allocates enough
+//     unsafe { pattern.append_medium(joined, n) };
+//
+//     i += n + 2;
+//   }
+//
+//   // SAFETY: i <= input.len()
+//   let tail = unsafe { input.get_unchecked(i..) };
+//
+//   // SAFETY: Pattern::new allocates enough
+//   a = unsafe { parse_tail::<true>(tail, &mut pattern, a) };
+//   Input {
+//     a: a as i64,
+//     b: pattern.shortest_period() as i64,
+//   }
+// }
+
 #[cfg(all(target_arch = "aarch64", target_feature = "neon"))]
-fn parse_neon(input: &[u8]) -> Input {
+fn parse_neon4(input: &[u8]) -> Input {
   let mut pattern = Pattern::new(input.len());
   let ptr = input.as_ptr();
   let mut i = 0;
   let mut a = 0;
 
-  // process two lines simultaneously
+  // process 4 lines simultaneously
+  while i + 36 <= input.len() {
+    // SAFETY: >= 36 bytes remain
+    let (joined, n, sum) = unsafe { parse_block_neon4(ptr.add(i)) };
+    a += sum;
+
+    // SAFETY: n <= 64 and Pattern::new allocates enough
+    unsafe { pattern.append_block(joined, n) };
+
+    i += n + 4;
+  }
+
+  // process remaining pairs of lines using 2-line neon
   while i + 18 <= input.len() {
-    // SAFETY: at least 18 readable bytes remain
-    let w0 = u64::from_le(unsafe { ptr.add(i).cast::<u64>().read_unaligned() });
+    // SAFETY: >= 18 bytes remain
+    let (packed, n0, n, sum) = unsafe { parse_words_neon2(ptr.add(i)) };
+    a += sum;
 
-    let n0 = line_len(w0);
-
-    // SAFETY: n0 <= 8, so the second load starts at most 9 bytes
-    // after i, leaving at least 9 readable bytes
-    let w1 = u64::from_le(unsafe {
-      ptr.add(i + n0 + 1).cast::<u64>().read_unaligned()
-    });
-
-    let n1 = line_len(w1);
-
-    // run parse_word on w0, n0 and w1, n1, but keep the result in neon
-    //
-    // packed effectively represents two distinct 4x8 bit matrices returned by
-    // parse_words
     // SAFETY: neon is guaranteed by the target
-    let packed = unsafe { parse_words_neon(w0, w1, n0, n1) };
-
-    // run shortest_period_small on the two lines represented by packed
-    // SAFETY: neon is guaranteed by the target
-    a += unsafe { shortest_period_small_neon2(packed) };
-
-    // concatenate the two lines while they are still in neon, avoiding the
-    // overhead of returning them to normal registers
-    //
-    // join the two independent 4x8 bit matrices inside packed into a singular
-    // 4x16 bit matrix
-    //
-    // SAFETY: neon is guaranteed by the target
-    let joined = unsafe { concat_words_neon(packed, n0) };
-    let n = n0 + n1;
+    let joined = unsafe { concat_words_neon2(packed, n0) };
 
     // SAFETY: n <= 16 and Pattern::new allocates enough
     unsafe { pattern.append_medium(joined, n) };
@@ -636,6 +770,7 @@ fn parse_neon(input: &[u8]) -> Input {
 
   // SAFETY: Pattern::new allocates enough
   a = unsafe { parse_tail::<true>(tail, &mut pattern, a) };
+
   Input {
     a: a as i64,
     b: pattern.shortest_period() as i64,
@@ -651,5 +786,7 @@ fn solve_b(input: &Input) -> Solution {
 }
 
 impl_solver_named!(SOLVER_SWAR, 4, "swar", parse_swar, solve_a, solve_b);
+// #[cfg(all(target_arch = "aarch64", target_feature = "neon"))]
+// impl_solver_named!(SOLVER_NEON2, 4, "neon2", parse_neon2, solve_a, solve_b);
 #[cfg(all(target_arch = "aarch64", target_feature = "neon"))]
-impl_solver_named!(SOLVER_NEON, 4, "neon", parse_neon, solve_a, solve_b);
+impl_solver_named!(SOLVER_NEON4, 4, "neon4", parse_neon4, solve_a, solve_b);

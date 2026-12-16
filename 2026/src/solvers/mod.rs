@@ -17,7 +17,9 @@ pub const SOLVER: AdventYearSolver = AdventYearSolver::new(
     day02::SOLVER_NEON,
     day03::SOLVER,
     day04::SOLVER_SWAR,
+    // #[cfg(all(target_arch = "aarch64", target_feature = "neon"))]
+    // day04::SOLVER_NEON2,
     #[cfg(all(target_arch = "aarch64", target_feature = "neon"))]
-    day04::SOLVER_NEON,
+    day04::SOLVER_NEON4,
   ],
 );
