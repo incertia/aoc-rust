@@ -349,7 +349,6 @@ fn shortest_period_small_neon(b: u32) -> usize {
 
   // SAFETY: both lookup tables contain 8 bytes
   let shifts = unsafe { vld1_s8(SHIFTS.as_ptr()) };
-  let divisors = unsafe { vld1_u8(DIVISORS.as_ptr()) };
 
   // broadcast each bit plane across all 8 lanes
   let known = vdup_n_u8((b >> 24) as u8);
@@ -371,16 +370,15 @@ fn shortest_period_small_neon(b: u32) -> usize {
   // vtst sets each lane to 255 iff diff & known is nonzero
   let conflicts = vtst_u8(diff, known);
 
-  // invalidate the divisors of each conflicting distance
-  let invalid = vand_u8(conflicts, divisors);
+  // convert conflicting distances into powers of two
+  let weights = vreinterpret_u8_u64(vdup_n_u64(0x4020_1008_0402_0100));
+  let weighted = vand_u8(conflicts, weights);
 
-  // or the 8 different invalid bitsets together
-  let invalid = vget_lane_u64::<0>(vreinterpret_u64_u8(invalid));
-  let invalid = invalid | (invalid >> 32);
-  let invalid = invalid | (invalid >> 16);
-  let invalid = invalid | (invalid >> 8);
+  // horizontally sum the weights to obtain a 7-bit conflict mask
+  let c = vaddv_u8(weighted) as usize;
 
-  (!(invalid as u8)).trailing_zeros() as usize + 1
+  // SAFETY: c <= 127
+  unsafe { *PERIOD_LUT.get_unchecked(c) as usize }
 }
 
 #[cfg(all(target_arch = "aarch64", target_feature = "neon"))]
