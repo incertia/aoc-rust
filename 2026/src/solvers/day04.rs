@@ -9,7 +9,7 @@
 //! results in the primary 4-line phase, a secondary 2-line phase, and then the
 //! final single line phase reduces to `parse_swar`.
 //!
-//! `parse_swar` comes in at 22.8us and `parse_neon4` comes in at 13.2us.
+//! `parse_swar` comes in at 22.8us and `parse_neon4` comes in at 12.4us.
 use aoc::{Solution, impl_solver_named};
 
 // tracks the divisors of each small test
